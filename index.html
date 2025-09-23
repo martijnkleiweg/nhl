@@ -1,0 +1,252 @@
+<!-- Author: Martinus Kleiweg <mkleiweg@arizona.edu> -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NHL Shot Visualization</title>
+    <script src="d3-contour.v2.min.js"></script>
+    <script src="d3.js"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <h1>NHL Shot Visualization</h1>
+    <div class="selection">
+        <div class="option">
+            <label for="teamSelect">Team:</label>
+            <select id="teamSelect"></select>
+        </div>
+        <div class="option">
+            <label for="seasonSelect">Season:</label>
+            <select id="seasonSelect"></select>
+        </div>
+        <div class="option">
+            <label for="opponentSelect">Opponent:</label>
+            <select id="opponentSelect"></select>
+        </div>
+        <div class="option">
+            <label for="gameSelect">Game:</label>
+            <select id="gameSelect"></select>
+        </div>
+    </div>
+    <div class="controls">
+        <div class="option">
+            <label for="heatmapToggle">Heatmap:</label>
+            <input type="checkbox" id="heatmapToggle" unchecked>
+        </div>
+        <div class="option">
+            <label for="scatterplotToggle">Scatterplot:</label>
+            <input type="checkbox" id="scatterplotToggle" unchecked>
+        </div>
+        <div class="option">
+            <label for="showGoalsOnly">Only Goals</label>
+            <input type="checkbox" id="showGoalsOnly" unchecked>
+        </div>
+        <div class="option">
+        <button id="resetButton">Reset</button>
+      </div>
+    </div>
+
+
+
+    <script>
+
+    // Starting variables
+    let selectedGameId = '';
+    let selectedTeamId = '1';
+    let selectedSeason = '20132014';
+
+    function updateSelectedGameId() {
+    selectedGameId = gameDropdown.node().value;
+}
+
+
+        // Read the team_seasons.json, team_ids_names.json, and game_id_to_game_data.json files
+        Promise.all([
+            d3.json("boxscores/team_seasons.json"),
+            d3.json("boxscores/team_ids_names.json"),
+            d3.json("boxscores/game_id_to_game_data.json")
+        ]).then(([teamSeasons, teamIdsNames, gameData]) => {
+            // Populate the team dropdown menu
+            const teamDropdown = d3.select("#teamSelect");
+            teamDropdown.selectAll("option")
+                .data(Object.entries(teamIdsNames))
+                .join("option")
+                .attr("value", d => d[0])
+                .text(d => d[1]);
+
+            // Populate the season dropdown menu based on the selected team
+            teamDropdown.on("change", function () {
+                selectedTeamId = this.value;
+                const seasons = teamSeasons[selectedTeamId];
+                //fetchGameData();
+
+                const seasonDropdown = d3.select("#seasonSelect");
+                seasonDropdown.selectAll("option").remove();
+                seasonDropdown.selectAll("option")
+                    .data(seasons)
+                    .join("option")
+                    .attr("value", d => d)
+                    .text(d => d);
+
+                // Populate the opponent dropdown menu based on the selected team
+                const opponentDropdown = d3.select("#opponentSelect");
+                opponentDropdown.selectAll("option").remove();
+                opponentDropdown.selectAll("option")
+                    .data(["Select an opponent"].concat(Object.values(teamIdsNames).filter(d => d !== teamIdsNames[selectedTeamId])))
+                    .join("option")
+                    .attr("value", d => d)
+                    .text(d => d);
+
+                // Trigger the change event to update the season and game dropdown menus when the team dropdown changes
+                seasonDropdown.dispatch("change");
+            });
+
+            // Populate the game dropdown menu based on the selected season and opponent
+            const seasonDropdown = d3.select("#seasonSelect");
+
+            const opponentDropdown = d3.select("#opponentSelect");
+            opponentDropdown.append("option")
+
+            const gameDropdown = d3.select("#gameSelect");
+            gameDropdown.append("option")
+            seasonDropdown.on("change", function () {
+                selectedTeamId = teamDropdown.node().value;
+                selectedSeason = this.value;
+                const selectedOpponent = opponentDropdown.node().value;
+
+                // Reset the opponent dropdown menu when the season is changed
+                opponentDropdown.selectAll("option").remove();
+                opponentDropdown.append("option")
+                    // .attr("value", "Select an opponent")
+                    // .text("Select an opponent")
+                    // .property("selected", true);
+                opponentDropdown.selectAll("option")
+                    .data(["Select an opponent"].concat(Object.values(teamIdsNames).filter(d => d !== teamIdsNames[selectedTeamId])))
+                    .join("option")
+                    .attr("value", d => d)
+                    .text(d => d);
+
+                // Reset the game dropdown menu when the season is changed
+                gameDropdown.selectAll("option").remove();
+                gameDropdown.append("option")
+                    .attr("value", "Select a game")
+                    .text("Select a game")
+                    .property("selected", true);
+
+                if (selectedOpponent === "Select an opponent") {
+                    // Call the createSeasonShotMap() function when only a season is selected
+                    fetchSeasonData(selectedTeamId, selectedSeason);
+                    resetShowGoalsOnly();
+                    resetSelection();
+                    //hideScatterplot();
+                } else {
+                    //fetchGameData();
+                }
+
+    d3.json(`boxscores/${selectedTeamId}_${selectedSeason}_boxscores.json`)
+        .then(boxscoreData => {
+            gameDropdown.selectAll("option").remove();
+            gameDropdown.selectAll("option")
+                .data(Object.keys(boxscoreData).filter(gameId => {
+                    const game = gameData[gameId];
+                    const homeTeam = game.home_team;
+                    const awayTeam = game.away_team;
+                    const isHomeGame = homeTeam === teamIdsNames[selectedTeamId];
+                    const opponent = isHomeGame ? awayTeam : homeTeam;
+                    return selectedOpponent === "" || opponent === selectedOpponent;
+                }))
+                .join("option")
+                .attr("value", d => d)
+                .text(d => {
+                    const game = gameData[d];
+                    if (game) {
+                        const homeTeam = game.home_team;
+                        const awayTeam = game.away_team;
+                        const date = game.date;
+                        const isHomeGame = homeTeam === teamIdsNames[selectedTeamId];
+                        const opponent = isHomeGame ? awayTeam : homeTeam;
+                        const gamePrefix = isHomeGame ? "vs." : "@";
+                        return `${gamePrefix} ${opponent} ${date}`;
+                    } else {
+                        return `Game ID: ${d} (Data not found)`;
+                    }
+                });
+        });
+});
+
+
+// Update the game dropdown menu when the opponent is changed
+opponentDropdown.on("change", function () {
+    const selectedTeamId = teamDropdown.node().value;
+    const selectedSeason = seasonDropdown.node().value;
+    const selectedOpponent = this.value;
+    //fetchGameData();
+
+    d3.json(`boxscores/${selectedTeamId}_${selectedSeason}_boxscores.json`)
+        .then(boxscoreData => {
+            gameDropdown.selectAll("option").remove();
+            gameDropdown.selectAll("option")
+              .data(Object.keys(boxscoreData).filter(gameId => {
+                    const game = gameData[gameId];
+                    const homeTeam = game.home_team;
+                    const awayTeam = game.away_team;
+                    const isHomeGame = homeTeam === teamIdsNames[selectedTeamId];
+                    const opponent = isHomeGame ? awayTeam : homeTeam;
+                    return selectedOpponent === "Select an opponent" || opponent === selectedOpponent;
+                }))
+                .join("option")
+                .attr("value", d => d)
+                .text(d => {
+                    const game = gameData[d];
+                    if (game) {
+                        const homeTeam = game.home_team;
+                        const awayTeam = game.away_team;
+                        const date = game.date;
+                        const isHomeGame = homeTeam === teamIdsNames[selectedTeamId];
+                        const opponent = isHomeGame ? awayTeam : homeTeam;
+                        const gamePrefix = isHomeGame ? "vs." : "@";
+                        return `${gamePrefix} ${opponent} ${date}`;
+                    } else {
+                        return `Game ID: ${d} (Data not found)`;
+                    }
+                });
+
+            // Update the selectedGameId variable and call fetchGameData() after updating the game dropdown menu
+            selectedGameId = gameDropdown.node().options[0].value; // Set to the first game in the dropdown menu
+            fetchGameData();
+            resetShowGoalsOnly();
+            resetSelection();
+        });
+});
+
+// Trigger the change event to initialize the season and game dropdown menus
+teamDropdown.dispatch("change");
+// seasonDropdown.dispatch("change");
+// opponentDropdown.dispatch("change");
+// gameDropdown.dispatch("change");
+});
+
+
+const gameDropdown = d3.select("#gameSelect");
+// let selectedGameId = null;
+// let selectedTeamId = null;
+// let selectedSeason = null;
+
+
+// Update selectedGameId when the game dropdown selection changes
+gameDropdown.on("change", function () {
+    selectedGameId = this.value;
+    fetchGameData();
+});
+
+
+</script>
+
+<div class="shot-map" id="shotMap"></div>
+
+<div id="boxScore"></div>
+<script src="shotmap.js"></script>
+
+</body>
+</html>
